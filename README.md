@@ -33,8 +33,14 @@ python3 verify.py
 
 Verifies six SymPy symbolic identities and **14/14 must-fail controls** against [`results/certificate.json`](results/certificate.json). The certificate names the inputs that are declared from the literature or the design brief rather than computed (`declared_inputs`), the one control that rests on declared inputs only (`controls_on_declared_inputs_only`), and the eight others that read a declared value, each with the value it reads (`controls_resting_partly_on_declared_inputs`). Naming them is disclosure, not a repair. The list of declared inputs is checked against the source of `verify.py`, so a certificate field that is a written number cannot be left off it. `python3 -B -m unittest discover -s tests` checks that the verifier behaves the same under `python3 -O`. Full engineering monographs, inter-agent handoff, negative findings, and roadmap live in [`docs/ENGINEERING_STUDIES.md`](docs/ENGINEERING_STUDIES.md), [`HANDOFF.md`](HANDOFF.md), and [`CHANGELOG.md`](CHANGELOG.md).
 
+## Exact shell and frame study
+
+The [strip study](shell/STUDY.md) follows the load from each half of the vault to the tie, columns and foundations. A uniform load can pass while the same weight on half the span fails in bending. The [case files](shell/cases) include both outcomes. These are conditional mechanical screens with assumed capacities.
+
+Run `python3 -I -B shell/replay.py` for the independent rational checks in Python and C11, including the boundary and mutation tests.
+
 ## Attribution & Ethos
 
 - **Architect & Human Sign-Off:** Shahid Arifuddin (`@abu-aska`)
 - **Foundational `Foundation-0` Lineage:** Ahraz Arifuddin (`@ahrazzle`)
-- **Autonomous Engineering Capture:** Google Gemini (per [`ETHOS.md`](/aska-physical/.github/blob/main/ETHOS.md)).
+- See [`ETHOS.md`](/aska-physical/.github/blob/main/ETHOS.md) for the engineering capture policy.
