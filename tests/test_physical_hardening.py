@@ -15,6 +15,8 @@ Covers:
   3. State-dependent sorption COP_ads(T_a) = eta_II * COP_rev(T_h, T_a, T_c): proves COP collapses
      from 0.620 at 30 C to 0.2174 at 40 C (alpha* = 0.8214, Q_drive = 6.900 MW) and 0.1279 at 45 C
      (fails self-cooling at alpha = 0.85; ceiling T_a <= 42.04 C at fixed eta_II = 0.3022).
+  4. Carbon against steel wall connectors in the same wall (4.88x thick, 2.74x thin), and rejection of a
+     comparison that mixes two insulation build-ups (the 17.5x published before v0.1.3).
 
 Runs stdlib-only across ``-I -B``, ``-I -O -B``, and ``-I -B -W error`` (zero bare ``assert``s).
 """
@@ -137,6 +139,70 @@ class TestFuniFramePhysicalHardening(unittest.TestCase):
         for bad in (0.0, -8.0, float("nan"), float("inf"), True):
             with self.assertRaises(ValueError):
                 verify.solve_vibro_thermal_wall(h_conv_passive_W_m2K=bad)
+
+    def test_connector_effect_is_measured_in_the_same_wall(self) -> None:
+        verify = _import_verify()
+        wl = verify.solve_vibro_thermal_wall()
+        rows = wl["connector_effect_same_wall"]
+        # Hand calculation, written out from the build-ups: (films and faces, insulation thickness and conductivity).
+        for name, r_other, t_ins, k_ins, ratio in (
+            ("thick_insulation", 0.17 + 0.048 / 1.45 + 0.052 / 0.16, 0.160, 0.022, 4.88),
+            ("thin_insulation", 0.17 + 0.150 / 1.80, 0.038, 0.036, 2.74),
+        ):
+            row = rows[name]
+            u_steel = 1.0 / (r_other + t_ins / (k_ins + 0.0035 * (50.0 - k_ins)))
+            u_carbon = 1.0 / (r_other + t_ins / (k_ins + 0.0008 * (5.8 - k_ins)))
+            self.assertAlmostEqual(row["U_steel_W_m2K"], u_steel, places=4)
+            self.assertAlmostEqual(row["U_carbon_W_m2K"], u_carbon, places=4)
+            self.assertEqual(row["U_ratio_steel_over_carbon"], ratio)
+            self.assertLess(row["U_ratio_by_parallel_paths"], ratio)
+        self.assertAlmostEqual(wl["U_wall_cfrp_W_m2K"], 0.1530, places=4)
+        self.assertEqual(wl["whole_wall_U_ratio_different_insulation"], 15.08)
+        # Carbon conducts along its fibers: more conductive fiber must raise U, and the gate limit must be real.
+        at = lambda k: verify.solve_vibro_thermal_wall(k_carbon_connector_W_mK=k)["U_wall_cfrp_W_m2K"]
+        self.assertAlmostEqual(at(0.80), 0.1316, places=4)
+        self.assertAlmostEqual(at(wl["k_carbon_connector_max_for_U_0p20_W_mK"]), 0.20, places=3)
+        self.assertGreater(at(0.60 * 38.9), 0.20)
+        for bad in (0.0, -5.8, float("nan"), float("inf"), True):
+            with self.assertRaises(ValueError):
+                verify.solve_vibro_thermal_wall(k_carbon_connector_W_mK=bad)
+
+    def test_connector_comparison_that_mixes_insulation_is_rejected(self) -> None:
+        verify = _import_verify()
+        wl = verify.solve_vibro_thermal_wall()
+        rows = wl["connector_effect_same_wall"]
+        thick, thin = rows["thick_insulation"], rows["thin_insulation"]
+        for row in (thick, thin):
+            self.assertTrue(verify.connector_comparison_is_same_wall(row, wl))
+        mixes = [
+            {**thick, "U_steel_W_m2K": thin["U_steel_W_m2K"]},
+            {**thin, "U_carbon_W_m2K": thick["U_carbon_W_m2K"]},
+            {**thick, "insulation_thickness_m": thin["insulation_thickness_m"]},
+            {**thick, "insulation_k_W_mK": thin["insulation_k_W_mK"]},
+            {**thick, "R_films_and_faces_m2K_W": thin["R_films_and_faces_m2K_W"]},
+        ]
+        for mix in mixes:
+            honest_ratio = round(mix["U_steel_W_m2K"] / mix["U_carbon_W_m2K"], 2)
+            self.assertFalse(verify.connector_comparison_is_same_wall({**mix, "U_ratio_steel_over_carbon": honest_ratio}, wl))
+        # Right U-values, but the whole-wall ratio printed as the connector effect.
+        for ratio in (17.53, wl["whole_wall_U_ratio_different_insulation"]):
+            self.assertFalse(verify.connector_comparison_is_same_wall({**thick, "U_ratio_steel_over_carbon": ratio}, wl))
+        # A solver that mixes them again stops the certificate.
+        if hasattr(verify.sp, "symbols"):
+            broken = {**wl, "connector_effect_same_wall": {**rows, "thick_insulation": {
+                **mixes[0], "U_ratio_steel_over_carbon": 15.08}}}
+            with mock.patch.object(verify, "solve_vibro_thermal_wall", return_value=broken):
+                with self.assertRaisesRegex(RuntimeError, "must_fail_17"):
+                    verify.build_certificate()
+        # The documents quote the same-wall ratios from the certificate.
+        for rel in ("README.md", "HANDOFF.md", "docs/ENGINEERING_STUDIES.md"):
+            text = (REPO_ROOT / rel).read_text(encoding="utf-8")
+            for row in (thick, thin):
+                self.assertIn(f"`{row['U_ratio_steel_over_carbon']}x`", text, msg=rel)
+            # A line that quotes the whole-wall ratio must say that the insulation differs.
+            for line in text.splitlines():
+                if "`17.5x`" in line or f"`{wl['whole_wall_U_ratio_different_insulation']}x`" in line:
+                    self.assertIn("insulation", line, msg=rel)
 
     def test_sorption_cop_recooling_dependence_and_pcm_skid_ntu(self) -> None:
         verify = _import_verify()

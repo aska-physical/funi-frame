@@ -2,6 +2,22 @@
 
 All notable machine-verified engineering milestones for `aska-physical/funi-frame`.
 
+## [0.1.3] — 2026-12-22
+
+Same-wall comparison of carbon and steel wall connectors. Prepared by an AI agent; awaiting human sign-off.
+
+### Fixed
+- **The `17.5x` connector claim compared two different walls (`README.md`, `solve_vibro_thermal_wall`).** Carbon sat in `160 mm` of `0.022 W/(m·K)` insulation and steel in `38 mm` of `0.036`. With only the connector changed, the ratio is **`4.88x`** in the thick wall (`0.7459` to `0.1530 W/(m²·K)`) and **`2.74x`** in the thin wall (`2.307` to `0.8410`). The whole-wall ratio stays in the certificate as `whole_wall_U_ratio_different_insulation` (`15.08`).
+- **The carbon connector had its conductivity across the fibers (`0.80 W/(m·K)`); steel had its value along the pin.** Carbon now has `5.8`, about `60%` of the `9.6 W/(m·K)` on the Toray `T700S` data sheet. `U_wall_cfrp_W_m2K` rises from `0.1316` to **`0.1530`** and `R_wall_imperial` falls from `43.2` to **`37.1`**. The wall still meets `U <= 0.20`, up to a connector conductivity of `17.2 W/(m·K)`.
+
+### Added
+- **`Must-fail #17`:** rejects a connector comparison whose two U-values come from different insulation. `Must-fail #4` now also requires steel pins to miss the `0.20` gate in the thick wall.
+- `connector_effect_same_wall` in the certificate, with the ratio by the parallel-path method beside it (`1.04x`, `1.01x`). `4.88x` and `2.74x` are high estimates for ties `4–10 mm` thick, not bounds: the hand method assumes perfect heat spreading in the faces and ties that stop there.
+- Four connector inputs in `declared_inputs`, and two regression tests.
+
+### Not changed
+- The steel-pinned panel (`2.307 W/(m²·K)`), wall mass, acoustics, ride-through and every other domain.
+
 ## [0.1.2] — 2026-11-25
 
 Physical hardening of roof virtual-work stiffness, wall/skid PCM heat-transfer kinetics, and state-dependent adsorption COP.
@@ -39,7 +55,7 @@ Corrections from the cross-repository review in [`aska-physical/optifab`](/aska-
 ### Added
 - **`verify.py` (`v0.1.0`) & `results/certificate.json`:** Six-domain thermo-structural & vibro-acoustic verification suite guarded by **4 SymPy symbolic theorems** and **12/12 must-fail controls**:
   - **Domain 1 (`24.0 m` Tied Funicular Radiative Roof):** Castigliano `Fe-SMA + T1100G` arch-tie solver (`L/f = 17.78`), legacy `0.18` beam-factor `L/2,044` estimate (superseded in `v0.1.2` by exact virtual-work `34.96 mm` net of camber / `128.18 mm` `L/187.2` live-load failure) vs. `IPE 600` rafter failure (`L/71.6`), tornado uplift tie-down check (`783.0 >= 307.0 kN`), and `93 W/m²` radiative sky-cooling + `U = 0.1234 W/(m²·K)` (`R-46.0`) envelope model.
-  - **Domain 2 (`Carbon-TRC + Poraver + mPCM` Sandwich Shear Wall):** Parallel-path CFRP vs. steel wythe thermal-bridge `U`-value (`0.1316` vs. `2.307 W/(m²·K)`), Sabine reverberant fan-noise drop (`NRC = 0.72`, `-10.97 dBA`), `STC 60.1 dB` generator containment, and transient Biot-limited `28 °C` `mPCM` UPS thermal ride-through solver.
+  - **Domain 2 (`Carbon-TRC + Poraver + mPCM` Sandwich Shear Wall):** Parallel-path CFRP vs. steel wythe thermal-bridge `U`-value (`0.1316` vs. `2.307 W/(m²·K)`; different insulation, superseded in `v0.1.3` by `0.1530` and a same-wall comparison), Sabine reverberant fan-noise drop (`NRC = 0.72`, `-10.97 dBA`), `STC 60.1 dB` generator containment, and transient Biot-limited `28 °C` `mPCM` UPS thermal ride-through solver.
   - **Domain 3 (Three-Stage Broadband Vibration Isolation):** Coupled `Fe-Mn-Si` hysteretic plinth (`4.5 Hz`, `eta = 0.16`) + `±45°` CFRP `CLD` rib (`9.2 Hz`, `eta = 0.12`) + nodal collar transmissibility (`0.000090 <= 0.000500 g_rms`, `-63.7 dB` improvement over steel).
   - **Domain 4 (Top-Down 2-Story Seismic Cellular Frame):** `ASCE 7` Risk Category IV inverted-pendulum base-shear (`-44.2%`) and story-drift (`0.563% <= 1.00%`) verification under top-floor-first `313 psf` rack occupancy (`-64.8%` dead mass).
   - **Domains 5 & 6 (Three-Tier Waste-Heat TES & Closed-Loop Sorption Cooling):** Integrated sizing and `PUE`/`WUE` model for `83.3 m³` `HS24` `PCM` skids, `88.7 m³` (`20 MWh_th`) crushed-basalt batteries (`$0.014/kWh_th`), `200` thermo-active foundation piles (`250 kW_th`), `ATES`/`RTES` wellfields, and direct `58 °C` `ASHRAE W45` silica-gel adsorption chilling (`PUE = 1.074`, `WUE = 0.0 L/kWh`, `+3.06 MW` freed substation power).
