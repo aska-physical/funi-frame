@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Deterministic six-domain verifier for aska-physical/funi-frame (v0.1.2):
+"""Deterministic six-domain verifier for aska-physical/funi-frame (v0.1.3):
 Monolithic Vibro-Thermal Funicular Data-Center Shell, 3-Tier Waste-Heat TES & Zero-Water Sorption Cooling.
 """
 from __future__ import annotations
@@ -274,13 +274,53 @@ def solve_funicular_roof(
   }
 
 
-def solve_vibro_thermal_wall(h_conv_passive_W_m2K: float = 8.0) -> dict:
+def _bridged_wall_U(R_other: float, t_ins: float, k_ins: float, rho: float, k_conn: float) -> tuple[float, float]:
+  """U-value of a wall whose insulation is crossed by connectors, by the two standard hand methods.
+  First: isothermal planes, connector and insulation in parallel within the insulation layer only (used for every
+  U-value in the certificate). It gives the higher U. Second: parallel paths through the whole wall. It gives the lower U.
+  Both stop the connector at the faces; one embedded in them carries more heat."""
+  k_layer = (1.0 - rho) * k_ins + rho * k_conn
+  return 1.0 / (R_other + t_ins / k_layer), (1.0 - rho) / (R_other + t_ins / k_ins) + rho / (R_other + t_ins / k_conn)
+
+
+def connector_comparison_is_same_wall(row: dict, wl: dict) -> bool:
+  """True if both published U-values in the row come from the one wall the row describes, and the ratio is theirs.
+  Works backward from each U-value to the insulation-layer conductivity it implies. Tolerances cover rounding."""
+  implied = []
+  for kind in ("steel", "carbon"):
+    rho, k_conn = wl[f"{kind}_connector_area_fraction"], wl[f"k_{kind}_connector_W_mK"]
+    k_layer = row["insulation_k_W_mK"] + rho * (k_conn - row["insulation_k_W_mK"])
+    R_layer = 1.0 / row[f"U_{kind}_W_m2K"] - row["R_films_and_faces_m2K_W"]
+    if R_layer <= 0.0 or abs(row["insulation_thickness_m"] / R_layer / k_layer - 1.0) > 1e-3:
+      return False
+    implied.append(k_layer)
+  ratio = row["U_ratio_steel_over_carbon"]
+  # Changing only the connector can never change U by more than it changes the insulation layer.
+  return abs(ratio - row["U_steel_W_m2K"] / row["U_carbon_W_m2K"]) <= 0.01 and 1.0 < ratio < implied[0] / implied[1]
+
+
+def solve_vibro_thermal_wall(h_conv_passive_W_m2K: float = 8.0, k_carbon_connector_W_mK: float = 5.8) -> dict:
   h_conv = _require_positive_real(h_conv_passive_W_m2K, "h_conv_passive_W_m2K")
+  k_cf = _require_positive_real(k_carbon_connector_W_mK, "k_carbon_connector_W_mK")
   m_int = 0.052 * 680.0
   w_mass = 0.048 * 2200.0 + 0.160 * 105.0 + m_int + 1.9
-  k_cf = (1.0 - 0.0008) * 0.022 + 0.0008 * 0.80
-  U_cf = 1.0 / (0.17 + 0.048 / 1.45 + 0.052 / 0.16 + 0.160 / k_cf)
-  U_st = 1.0 / (0.17 + 0.150 / 1.80 + 0.038 / ((1.0 - 0.0035) * 0.036 + 0.0035 * 50.0))
+  # Both connectors carry heat along their length, so both take the conductivity along their length. For carbon that
+  # is along the fibers: about 60% fiber at 9.6 W/(m K) (Toray T700S data sheet) gives 5.8. Before v0.1.3 this was
+  # 0.80, a value for heat crossing the fibers. The connector is taken straight through, as the steel pin is.
+  rho_cf, rho_st, k_st = 0.0008, 0.0035, 50.0
+  # (films and face layers in m2 K/W, insulation thickness in m, insulation conductivity in W/(m K))
+  thick = (0.17 + 0.048 / 1.45 + 0.052 / 0.16, 0.160, 0.022)
+  thin = (0.17 + 0.150 / 1.80, 0.038, 0.036)
+  same_wall = {}
+  for name, wall in (("thick_insulation", thick), ("thin_insulation", thin)):
+    (us, us_pp), (uc, uc_pp) = _bridged_wall_U(*wall, rho_st, k_st), _bridged_wall_U(*wall, rho_cf, k_cf)
+    same_wall[name] = {
+        "R_films_and_faces_m2K_W": round(wall[0], 5), "insulation_thickness_m": wall[1], "insulation_k_W_mK": wall[2],
+        "U_steel_W_m2K": round(us, 4), "U_carbon_W_m2K": round(uc, 4), "U_ratio_steel_over_carbon": round(us / uc, 2),
+        "U_ratio_by_parallel_paths": round(us_pp / uc_pp, 2),
+    }
+  U_cf, U_st = _bridged_wall_U(*thick, rho_cf, k_cf)[0], _bridged_wall_U(*thin, rho_st, k_st)[0]
+  k_cf_max = thick[2] + (thick[1] / (1.0 / 0.20 - thick[0]) - thick[2]) / rho_cf
   perim_A = 4.0 * math.sqrt(2500.0) * 5.45
   A_liner = perim_A + 1.65 * 2500.0  # 5,215.0 m^2 active mPCM liner area
   rev_drop = 10.0 * math.log10((perim_A * 0.72 + 2500.0 * 0.35) / (perim_A * 0.03 + 2500.0 * 0.04))
@@ -313,7 +353,13 @@ def solve_vibro_thermal_wall(h_conv_passive_W_m2K: float = 8.0) -> dict:
       "wall_mass_kg_m2": round(w_mass, 2),
       "mass_reduction_vs_368kg_tiltup_pct": round((1.0 - w_mass / 368.0) * 100.0, 2),
       "U_wall_cfrp_W_m2K": round(U_cf, 4), "R_wall_imperial": round((1.0 / U_cf) * 5.678263, 1),
-      "U_wall_steel_pcsp_W_m2K": round(U_st, 3), "nrc_poraver_helmholtz": 0.72,
+      "U_wall_steel_pcsp_W_m2K": round(U_st, 3),
+      "k_carbon_connector_W_mK": k_carbon_connector_W_mK, "carbon_connector_area_fraction": rho_cf,
+      "k_steel_connector_W_mK": k_st, "steel_connector_area_fraction": rho_st,
+      "connector_effect_same_wall": same_wall,
+      "whole_wall_U_ratio_different_insulation": round(U_st / U_cf, 2),
+      "k_carbon_connector_max_for_U_0p20_W_mK": round(k_cf_max, 1),
+      "nrc_poraver_helmholtz": 0.72,
       "hall_reverberant_noise_reduction_dBA": round(rev_drop, 2),
       "stc_community_rating_dB": round(20.0 * math.log10(w_mass) + 16.0, 1),
       "h_conv_passive_W_m2K": h_conv_passive_W_m2K,
@@ -500,7 +546,7 @@ def build_certificate() -> dict:
       "must_fail_01_rolled_steel_24m_rafter_fails_deflection": rf["span_over_delta_ipe600_rafter"] < 360.0 <= rf["span_over_delta_vault"],
       "must_fail_02_passive_gfrp_roof_tie_cracks_crown": rf["ft_crown_passive_gfrp_MPa"] > fr and rf["fc_crown_MPa"] <= rf["fc_allow_service_MPa"],
       "must_fail_03_tornado_uplift_resisted_without_ballast": 0.0 < rf["tornado_net_uplift_kN"] and rf["tornado_tiedown_capacity_kN"] >= 1.5 * rf["tornado_net_uplift_kN"],
-      "must_fail_04_steel_wythe_pins_fail_thermal_bridge_gate": wl["U_wall_steel_pcsp_W_m2K"] > 1.0 and wl["U_wall_cfrp_W_m2K"] <= 0.20,
+      "must_fail_04_steel_wythe_pins_fail_thermal_bridge_gate": wl["U_wall_steel_pcsp_W_m2K"] > 1.0 and wl["U_wall_cfrp_W_m2K"] <= 0.20 < wl["connector_effect_same_wall"]["thick_insulation"]["U_steel_W_m2K"],
       "must_fail_05_bare_concrete_fails_hall_acoustic_absorption": wl["nrc_poraver_helmholtz"] >= 0.65 and wl["hall_reverberant_noise_reduction_dBA"] >= 7.0,
       "must_fail_06_unbuffered_air_and_passive_convection_fail_15min_ridethrough": (
           wl["passive_ride_through_air_only_min"] < 3.0
@@ -555,12 +601,22 @@ def build_certificate() -> dict:
       and ts_nom_1x["pcm_skid_meets_full_it_rate"] is False
       and ts["pcm_skid_meets_full_it_rate"] is True
   )
+  # Control 17 rejects the comparison published before v0.1.3: steel pins in the thin wall against carbon in the thick one.
+  same_wall = wl["connector_effect_same_wall"]
+  thick, thin = same_wall["thick_insulation"], same_wall["thin_insulation"]
+  mixed = [{**wall, "U_steel_W_m2K": thin["U_steel_W_m2K"], "U_carbon_W_m2K": thick["U_carbon_W_m2K"],
+            "U_ratio_steel_over_carbon": wl["whole_wall_U_ratio_different_insulation"]} for wall in (thick, thin)]
+  ct["must_fail_17_connector_comparison_that_mixes_insulation"] = (
+      all(connector_comparison_is_same_wall(row, wl) for row in same_wall.values())
+      and not any(connector_comparison_is_same_wall(row, wl) for row in mixed))
   require(all(ct.values()), [k for k, v in ct.items() if not v])
   # Values that no solver computes: they are stated from the cited literature or the design brief.
   declared = {
       "domain_1_funicular_radiative_roof": ["span_m", "vault_depth_mm", "tornado_tiedown_capacity_kN",
                                             "noon_radiative_sky_cooling_W_m2"],
-      "domain_2_vibro_thermal_sandwich_wall": ["h_conv_passive_W_m2K", "nrc_poraver_helmholtz"],
+      "domain_2_vibro_thermal_sandwich_wall": ["h_conv_passive_W_m2K", "nrc_poraver_helmholtz", "k_carbon_connector_W_mK",
+                                               "carbon_connector_area_fraction", "k_steel_connector_W_mK",
+                                               "steel_connector_area_fraction"],
       "domain_3_broadband_vibration_cascade": ["oem_switch_limit_g_rms"],
       "domain_4_top_down_seismic_cellular_frame": ["risk_cat_iv_drift_limit_pct"],
       "domain_5_6_three_tier_tes_and_closed_loop_cooling": [
@@ -597,10 +653,12 @@ def build_certificate() -> dict:
       "must_fail_14_freed_utility_power_counted_as_it_power": "cop_loop_design is declared",
       "must_fail_16_fixed_cop_ignores_second_law_collapse_at_40C_and_45C":
           "cop_ads_design, T_recooling_design_C, pcm_skid_ntu, and pcm_skid_flow_capacity_factor are declared design inputs",
+      "must_fail_17_connector_comparison_that_mixes_insulation":
+          "the conductivity and area fraction of each connector are declared; the control works back to them from the U-values",
   }
   require(set(declared_partly) | set(declared_only) <= set(ct), "a control named here does not exist")
   return {
-      "repository": "aska-physical/funi-frame", "version": "0.1.2", "symbolic_theorems": th,
+      "repository": "aska-physical/funi-frame", "version": "0.1.3", "symbolic_theorems": th,
       "domain_1_funicular_radiative_roof": rf, "domain_2_vibro_thermal_sandwich_wall": wl,
       "domain_3_broadband_vibration_cascade": vb, "domain_4_top_down_seismic_cellular_frame": se,
       "domain_5_6_three_tier_tes_and_closed_loop_cooling": ts, "must_fail_controls": ct,
@@ -623,7 +681,7 @@ def main() -> int:
   if saved != cert:
       print("ERROR: certificate drift detected against verify.py!", file=sys.stderr)
       return 1
-  print(f"[PASS] funi-frame v0.1.2 ({cert['controls_passed']} controls, PUE={cert['domain_5_6_three_tier_tes_and_closed_loop_cooling']['PUE_funi_frame']}, WUE={cert['domain_5_6_three_tier_tes_and_closed_loop_cooling']['WUE_funi_frame_L_per_kWh']} L/kWh, Rack={cert['domain_3_broadband_vibration_cascade']['rack_g_rms_funi_frame']} g_rms): OK")
+  print(f"[PASS] funi-frame v0.1.3 ({cert['controls_passed']} controls, PUE={cert['domain_5_6_three_tier_tes_and_closed_loop_cooling']['PUE_funi_frame']}, WUE={cert['domain_5_6_three_tier_tes_and_closed_loop_cooling']['WUE_funi_frame_L_per_kWh']} L/kWh, Rack={cert['domain_3_broadband_vibration_cascade']['rack_g_rms_funi_frame']} g_rms): OK")
   return 0
 
 
